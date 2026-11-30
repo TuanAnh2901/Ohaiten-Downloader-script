@@ -93,6 +93,25 @@ const CSS = `
 .ohentai-dl-log-entry.info { color: #6bb5ff; }
 `
 
+function fetchVideoPage(url: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+            method: 'GET',
+            url,
+            headers: { 'Referer': 'https://ohentai.org/' },
+            onload: (response) => {
+                if (response.status >= 200 && response.status < 300) {
+                    resolve(response.responseText)
+                } else {
+                    reject(new Error(`HTTP ${response.status}`))
+                }
+            },
+            onerror: () => reject(new Error('Network error')),
+            ontimeout: () => reject(new Error('Timeout')),
+        })
+    })
+}
+
 function debug(...args: unknown[]): void {
     if (config.get('debug')) console.log('[OhentaiDL]', ...args)
 }
@@ -502,7 +521,7 @@ function injectCheckboxesToVideoCards(): void {
 
             try {
                 const pageUrl = href.startsWith('http') ? href : `https://ohentai.org/${href}`
-                const html = await fetch(pageUrl, { headers: { Referer: 'https://ohentai.org/' } }).then(r => r.text())
+                const html = await fetchVideoPage(pageUrl)
                 const parser = new DOMParser()
                 const doc = parser.parseFromString(html, 'text/html')
 
@@ -642,7 +661,7 @@ async function showCopyLinksPanel(): Promise<void> {
         const video = videosToProcess[i]
         statusText.textContent = `Fetching link ${i + 1}/${videosToProcess.length}: ${video.title}`
         try {
-            const html = await fetch(video.pageUrl, { headers: { Referer: referer } }).then(r => r.text())
+            const html = await fetchVideoPage(video.pageUrl)
             const doc = new DOMParser().parseFromString(html, 'text/html')
             const streams = extractStreamsFromPage(doc)
             if (streams.length > 0) {
@@ -1015,12 +1034,12 @@ async function startBulkDownload(): Promise<void> {
     const totalVideos = videos.length
     log(`Fetching metadata for ${totalVideos} videos...`, 'info')
 
-    const videosWithMeta: BulkVideoWithMeta[] = []
+    const tempVideos: (BulkVideoWithMeta | null)[] = new Array(videos.length).fill(null)
     const concurrency = Math.max(config.get('concurrentVideos'), 1)
 
     const fetchOne = async (video: typeof videos[0], index: number): Promise<void> => {
         try {
-            const html = await fetch(video.pageUrl, { headers: { Referer: 'https://ohentai.org/' } }).then(r => r.text())
+            const html = await fetchVideoPage(video.pageUrl)
             const parser = new DOMParser()
             const doc = parser.parseFromString(html, 'text/html')
 
@@ -1038,7 +1057,7 @@ async function startBulkDownload(): Promise<void> {
                 const preferredSource = config.get('preferredSource')
                 const stream = streams.find(s => s.source === preferredSource) || streams[0]
 
-                videosWithMeta.push({
+                tempVideos[index] = {
                     vid: video.vid,
                     title: video.title,
                     pageUrl: video.pageUrl,
@@ -1046,7 +1065,7 @@ async function startBulkDownload(): Promise<void> {
                     streamSource: stream.source,
                     metadata: meta,
                     uploadDate: meta.uploadDate || meta.releaseDate || '',
-                })
+                }
                 log(`  OK: ${video.title}`, 'success')
             } else {
                 log(`  No streams/metadata for: ${video.title}`, 'error')
@@ -1063,6 +1082,8 @@ async function startBulkDownload(): Promise<void> {
         const batchTitles = batch.map(v => v.title)
         log(`Batch ${Math.floor(i / concurrency) + 1}/${Math.ceil(totalVideos / concurrency)}: ${batchTitles.join(' | ')}`, 'info')
     }
+
+    const videosWithMeta: BulkVideoWithMeta[] = tempVideos.filter((v): v is BulkVideoWithMeta => v !== null)
 
     log(`All ${videosWithMeta.length}/${totalVideos} videos fetched. Sorting by date...`, 'info')
 

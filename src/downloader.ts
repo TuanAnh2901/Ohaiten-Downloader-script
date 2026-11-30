@@ -173,7 +173,9 @@ export async function aria2Download(options: DownloadOptions): Promise<void> {
         if (result.error) throw new Error(`Aria2: ${result.error.message}`)
         onComplete?.()
     } catch (error) {
-        onError?.(error instanceof Error ? error : new Error(String(error)))
+        const err = error instanceof Error ? error : new Error(String(error))
+        onError?.(err)
+        throw err
     }
 }
 
